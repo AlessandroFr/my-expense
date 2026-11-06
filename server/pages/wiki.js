@@ -654,7 +654,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 88px; }
     <ul>
         <li><strong>Strumenti</strong> (instruments): nome, ticker, ISIN, classe d'asset (con gerarchia), nota.</li>
         <li><strong>Operazioni</strong>: BUY, SELL, DIVIDEND, FEE, SPLIT.</li>
-        <li><strong>Prezzo / NAV</strong>: storico prezzi inseribili manualmente per calcolare il valore corrente.</li>
+        <li><strong>Prezzo / NAV</strong>: storico prezzi per calcolare il valore corrente. Si scaricano da soli ogni 6 ore mentre l'app &egrave; aperta (per gli strumenti con ISIN o ticker); il bottone li prende subito, e quelli scritti a mano restano come sono.</li>
         <li><strong>Holdings</strong>: vista aggregata per conto deposito con quantità, prezzo medio di carico, valore corrente, P&amp;L.</li>
         <li><strong>KPI</strong>: patrimonio totale, gain/loss assoluto e percentuale.</li>
     </ul>

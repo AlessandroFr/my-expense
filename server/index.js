@@ -24,6 +24,7 @@ import { serveStatic } from './static.js';
 import { sbloccato, stato } from './lock.js';
 import { one } from './db.js';
 import { allinea } from './fx.js';
+import { syncIfDue } from './quote-sync.js';
 
 /**
  * Token CSRF del processo. Vale finché l'app resta aperta: non c'è una sessione
@@ -75,6 +76,8 @@ const server = createServer(async (req, res) => {
     }
     return;
   }
+
+  syncIfDue();
 
   const handler = routes.get(`${req.method} ${pathname}`);
   if (!handler) {

@@ -802,9 +802,9 @@ async function updatePrice(req, res) {
 /**
  * Scarica i prezzi dello strumento e li salva.
  *
- * Stessa strada dei fondi dei piani: parte solo quando l'utente preme il
- * bottone, e non tocca i prezzi gia' presenti — quello scritto a mano vince
- * sempre su quello scaricato.
+ * Stessa strada dei fondi dei piani: parte dal bottone o da sola
+ * (`quote-sync.js`), e non tocca i prezzi gia' presenti — quello scritto a
+ * mano vince sempre su quello scaricato.
  */
 async function fetchPrices(req, res) {
   const body = await readBody(req);
@@ -819,63 +819,88 @@ async function fetchPrices(req, res) {
   }
 
   try {
-    const toTry = instrument.ticker
-      ? [instrument.ticker]
-      : (await symbolsFromIsin(instrument.isin, instrument.currency)).slice(0, 4);
-
-    // Da un mese prima della prima operazione: prima non servirebbe a niente.
-    const first = one(
-      'SELECT MIN(trade_date) AS d FROM securities_transactions WHERE user_id = ? AND instrument_id = ?',
-      userId, instrumentId,
-    )?.d ?? null;
-    const da = str(body.from) || (first
-      ? new Date(new Date(`${first}T00:00:00Z`).getTime() - 31 * 86400000).toISOString().slice(0, 10)
-      : null);
-
-    // La valuta sbagliata non e' un dettaglio: quei prezzi farebbero sembrare
-    // il titolo cresciuto o calato per il cambio.
-    let series = null;
-    let symbol = null;
-    const rejected = [];
-    for (const candidate of toTry) {
-      const s = await priceHistory(candidate, da);
-      if (s.currency && s.currency !== instrument.currency.toUpperCase()) {
-        rejected.push(`${candidate} (${s.currency})`);
-        continue;
-      }
-      series = s;
-      symbol = candidate;
-      break;
-    }
-    if (series === null) {
-      throw new NavError(
-        `Trovato solo ${rejected.join(', ')}, ma lo strumento e' in ${instrument.currency}. `
-        + "Scrivi a mano il ticker sulla scheda dello strumento: per l'Italia finisce in .MI "
-        + '(per esempio CSSPX.MI).',
-      );
-    }
-
-    if (symbol !== instrument.ticker) {
-      run('UPDATE securities_instruments SET ticker = ? WHERE id = ? AND user_id = ?', symbol, instrumentId, userId);
-    }
-
-    let saved = 0;
-    transaction(() => {
-      for (const p of series.points) saved += insertDownloadedPrice(instrumentId, p.nav_date, p.nav);
-    });
-
-    ok(res, {
-      symbol,
-      currency: series.currency,
-      downloaded: series.points.length,
-      saved,
-      from_date: series.points[0]?.nav_date ?? null,
-      to_date: series.points[series.points.length - 1]?.nav_date ?? null,
-    });
+    ok(res, await downloadInstrumentPrices(userId, instrument, str(body.from) || null));
   } catch (err) {
     if (err instanceof NavError) throw HttpError.badRequest(err.message);
     throw err;
   }
+}
+
+/** Gli strumenti attivi che si sanno cercare, scaricati uno per uno. */
+export async function downloadAllInstrumentPrices(userId) {
+  const ids = all(
+    `SELECT id FROM securities_instruments
+     WHERE user_id = ? AND archived = 0 AND (COALESCE(ticker, '') <> '' OR COALESCE(isin, '') <> '')`,
+    userId,
+  );
+  const results = [];
+  for (const { id } of ids) {
+    const instrument = findInstrument(id, userId);
+    try {
+      results.push({ id, name: instrument.name, ...(await downloadInstrumentPrices(userId, instrument)) });
+    } catch (err) {
+      results.push({ id, name: instrument.name, error: err.message });
+    }
+  }
+  return results;
+}
+
+/** Scarica e salva le quotazioni di uno strumento; lancia NavError se la borsa non aiuta. */
+export async function downloadInstrumentPrices(userId, instrument, from = null) {
+  const instrumentId = instrument.id;
+  const toTry = instrument.ticker
+    ? [instrument.ticker]
+    : (await symbolsFromIsin(instrument.isin, instrument.currency)).slice(0, 4);
+
+  // Da un mese prima della prima operazione: prima non servirebbe a niente.
+  const first = one(
+    'SELECT MIN(trade_date) AS d FROM securities_transactions WHERE user_id = ? AND instrument_id = ?',
+    userId, instrumentId,
+  )?.d ?? null;
+  const da = from || (first
+    ? new Date(new Date(`${first}T00:00:00Z`).getTime() - 31 * 86400000).toISOString().slice(0, 10)
+    : null);
+
+  // La valuta sbagliata non e' un dettaglio: quei prezzi farebbero sembrare
+  // il titolo cresciuto o calato per il cambio.
+  let series = null;
+  let symbol = null;
+  const rejected = [];
+  for (const candidate of toTry) {
+    const s = await priceHistory(candidate, da);
+    if (s.currency && s.currency !== instrument.currency.toUpperCase()) {
+      rejected.push(`${candidate} (${s.currency})`);
+      continue;
+    }
+    series = s;
+    symbol = candidate;
+    break;
+  }
+  if (series === null) {
+    throw new NavError(
+      `Trovato solo ${rejected.join(', ')}, ma lo strumento e' in ${instrument.currency}. `
+      + "Scrivi a mano il ticker sulla scheda dello strumento: per l'Italia finisce in .MI "
+      + '(per esempio CSSPX.MI).',
+    );
+  }
+
+  if (symbol !== instrument.ticker) {
+    run('UPDATE securities_instruments SET ticker = ? WHERE id = ? AND user_id = ?', symbol, instrumentId, userId);
+  }
+
+  let saved = 0;
+  transaction(() => {
+    for (const p of series.points) saved += insertDownloadedPrice(instrumentId, p.nav_date, p.nav);
+  });
+
+  return {
+    symbol,
+    currency: series.currency,
+    downloaded: series.points.length,
+    saved,
+    from_date: series.points[0]?.nav_date ?? null,
+    to_date: series.points[series.points.length - 1]?.nav_date ?? null,
+  };
 }
 
 async function getExpenseTrade(req, res) {

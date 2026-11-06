@@ -50,3 +50,25 @@ test('la lista delle spese arriva dal server, non dal markup', async ({ page }) 
   await expect(page.locator('#expenses-tbody tr.mx-detail-row')).toHaveCount(attese);
   await expect(page.locator('#expenses-total')).toContainText(/\d+,\d{2}/);
 });
+
+test('la scheda di uno strumento disegna il grafico dei prezzi', async ({ page, context }) => {
+  // Chart.js si carica per pagina: dimenticarlo qui dava «Chart is not defined».
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (err) => errors.push(String(err)));
+
+  await page.goto('/securities');
+  const csrf = (await context.cookies()).find((c) => c.name === 'csrf_token').value;
+  const post = async (url, form) => (await (await page.request.post(url, {
+    form, headers: { 'X-CSRF-Token': csrf },
+  })).json()).data;
+
+  const { instrument } = await post('/securities/instrument/create', { name: `Grafico ${Date.now()}`, currency: 'EUR' });
+  await post('/securities/prices/update', { instrument_id: instrument.id, price: '10,5', price_date: '2026-01-02' });
+  await post('/securities/prices/update', { instrument_id: instrument.id, price: '11', price_date: '2026-02-02' });
+
+  await page.goto(`/securities/instrument?id=${instrument.id}`);
+  await expect(page.locator('#price-history tbody tr')).toHaveCount(2);
+  await expect.poll(() => page.evaluate(() => Boolean(window.Chart?.getChart('price-chart')))).toBe(true);
+  expect(errors).toEqual([]);
+});

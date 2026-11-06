@@ -45,7 +45,7 @@ export const render = ({ csrfToken, instrument }) => {
                     data-instrument-id="${instrument.id}">
                 <i class="bi bi-cloud-download me-1"></i>Scarica le quotazioni
             </button>
-            <div class="form-text">Le prende da Internet con l'ISIN o il ticker. Quelle scritte a mano restano come sono.</div>
+            <div class="form-text">Si aggiornano da sole ogni 6 ore mentre l'app è aperta; il bottone le prende subito. Quelle scritte a mano restano come sono.</div>
         </div>
     </div>
 </div>
@@ -84,6 +84,7 @@ export const render = ({ csrfToken, instrument }) => {
 </div>
 
 <script>window.MX_INSTRUMENT_ID = ${instrument.id};</script>
+<script src="/vendor/chart/chart.umd.min.js"></script>
 <script type="module" src="${asset('js/pages/security-instrument.js')}"></script>
 `;
 };

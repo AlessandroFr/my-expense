@@ -10,6 +10,7 @@ import { join } from 'node:path';
 const dataDir = join(import.meta.dirname, '.tmp');
 rmSync(dataDir, { recursive: true, force: true });
 process.env.MY_EXPENSE_DATA_DIR = dataDir;
+process.env.MY_EXPENSE_NO_QUOTE_SYNC = '1';
 
 const { seed } = await import('./seed.js');
 await seed();

@@ -87,7 +87,7 @@ export const render = ({ csrfToken, plan, freqLabel }) => {
                     data-fund-id="${plan.fund_id}">
                 <i class="bi bi-cloud-download me-1"></i>Scarica le quotazioni
             </button>
-            <div class="form-text">Le prende da Internet con l'ISIN del fondo. Quelle scritte a mano restano come sono.</div>
+            <div class="form-text">Si aggiornano da sole ogni 6 ore mentre l'app è aperta; il bottone le prende subito. Quelle scritte a mano restano come sono.</div>
         </div>
         <hr class="my-3">
         <div class="small text-muted mb-2">Storico NAV recente</div>
