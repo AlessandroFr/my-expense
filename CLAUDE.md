@@ -58,12 +58,12 @@ PHP non c'è più: la migrazione da XAMPP + Apache + MySQL a Electron + SQLite
 
 ## Comandi
 
-```powershell
+```bash
 npm run app        # la finestra dell'app (Electron)
 npm start          # solo il server, da aprire nel browser
 npm test           # i test
 npm run test:e2e   # i test end-to-end nel browser (Playwright)
-npm run dist       # crea l'installer in dist\
+npm run dist       # crea l'installer in dist/
 ```
 
 ## Com'è organizzato
