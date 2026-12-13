@@ -58,12 +58,12 @@ PHP non c'è più: la migrazione da XAMPP + Apache + MySQL a Electron + SQLite
 
 ## Comandi
 
-```powershell
+```bash
 npm run app        # la finestra dell'app (Electron)
 npm start          # solo il server, da aprire nel browser
 npm test           # i test
 npm run test:e2e   # i test end-to-end nel browser (Playwright)
-npm run dist       # crea l'installer in dist\
+npm run dist       # crea l'installer in dist/
 ```
 
 ## Com'è organizzato
@@ -79,7 +79,7 @@ npm run dist       # crea l'installer in dist\
 | `server/lock.js` | Il lucchetto: in che stato siamo e chi ha la chiave |
 | `server/fx.js` | I cambi e il controvalore di un movimento |
 | `server/view.js` | Layout e helper di rendering (`esc`, `asset`, `each`) |
-| `server/pages/` | Una funzione per pagina, restituisce HTML |
+| `server/pages/` | Una funzione per pagina, restituisce HTML. Chi disegna un grafico carica `/vendor/chart/chart.umd.min.js` prima del suo modulo: senza, `Chart is not defined` |
 | `server/routes/` | Un file per dominio; `routes/index.js` è il registro |
 | `server/routes/pages.js` | Le pagine HTML e i dati del primo caricamento |
 | `server/amount.js` | Lettura e arrotondamento degli importi |
@@ -90,6 +90,7 @@ npm run dist       # crea l'installer in dist\
 | `server/pac-performance.js` | Andamento e rendimento di un piano di accumulo |
 | `server/pac-split.js` | Come una spesa sola si divide in quote fra piu' piani |
 | `server/nav-fetch.js` | Le quotazioni di fondi e titoli prese da Internet |
+| `server/quote-sync.js` | Il giro automatico delle quotazioni, ogni 6 ore |
 | `public/js/trade-mark.js` | La finestra che marca un'uscita come acquisto di titoli |
 | `public/js/` | Il frontend, un modulo per pagina |
 | `public/js/modal-guard.js` | Le finestre non si chiudono per sbaglio e non perdono quel che c'era scritto |
@@ -142,17 +143,22 @@ consumo un centinaio di megabyte presi di nascosto sono un dispetto. E
 `quitAndInstall(true, true)` — la seconda è quella che conta, senza l'app si
 chiude e non torna.
 
-**Due cose chiedono la rete, e nessuna delle due parte da sola.** La lettura
-degli scontrini (`ocr.js` carica Tesseract.js da un CDN quando serve: portarlo
-dentro vorrebbe dire venti megabyte fra libreria e modello della lingua per una
-funzione accessoria) e lo scarico delle quotazioni (`nav-fetch.js`, sotto). Se
-la rete manca, il messaggio lo dice e il resto continua a funzionare. Tutto il
+**Tre cose chiedono la rete.** La lettura degli scontrini (`ocr.js` carica
+Tesseract.js da un CDN quando serve: portarlo dentro vorrebbe dire venti
+megabyte fra libreria e modello della lingua per una funzione accessoria), i
+cambi (a bottone) e le quotazioni (`nav-fetch.js`, sotto), che sono l'unica cosa
+che parte da sola. Se la rete manca, il resto continua a funzionare. Tutto il
 resto è in `public/vendor/` e non esce mai dal computer.
 
 **Le quotazioni si scaricano da Yahoo Finance, che non ha una API dichiarata.**
-`nav-fetch.js` è l'unica parte del *server* che esce dal computer, e lo fa solo
-quando l'utente preme il bottone: niente aggiornamenti in sottofondo, niente
-chiamate all'avvio; quel che parte è un ISIN o un simbolo di borsa. Il NAV a
+`nav-fetch.js` è l'unica parte del *server* che esce dal computer; quel che
+parte è un ISIN o un simbolo di borsa. **Si aggiorna da solo** (richiesta del
+titolare, stanco dei bottoni): `server/quote-sync.js::syncIfDue()`, chiamata da
+`server/index.js` a ogni richiesta passato il cancello, fa partire in
+sottofondo un giro su tutti i fondi e gli strumenti non archiviati se l'ultimo
+ha più di 6 ore — quindi subito dopo lo sblocco e poi finché l'app resta aperta.
+Niente timer. Ogni voce fallisce per conto suo; `MY_EXPENSE_NO_QUOTE_SYNC=1`
+lo spegne (lo imposta `e2e/server.js`). Il bottone resta, per averle subito. Il NAV a
 mano resta ed è la strada che non può rompersi — se un giorno l'endpoint
 cambia, l'unica cosa che smette di funzionare è il bottone.
 
@@ -264,8 +270,8 @@ Anche le operazioni scritte a mano dalla scheda Investimenti seguono la regola:
 spesa, perché quelli sono guadagno e costo veri.
 
 **Le quotazioni dei titoli si scaricano come i NAV dei fondi**
-(`securities/prices/fetch`, stesso `nav-fetch.js`): parte solo a bottone
-premuto, scarta i listini in valuta diversa, salva il ticker buono sullo
+(`securities/prices/fetch`, stesso `nav-fetch.js`, e lo stesso giro automatico):
+scarta i listini in valuta diversa, salva il ticker buono sullo
 strumento e **non sovrascrive** i prezzi già presenti — `insertDownloadedPrice`
 usa `source = 'external'`, che è una delle due parole ammesse dal `CHECK` sulla
 colonna (l'altra è `manual`, e quello scritto a mano vince sempre).

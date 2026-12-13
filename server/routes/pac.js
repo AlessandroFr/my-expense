@@ -788,7 +788,7 @@ async function listContributions(req, res) {
 /**
  * Scarica le quotazioni del fondo e le salva come NAV.
  *
- * Parte solo su richiesta e non tocca i NAV gia' presenti: quello scritto a
+ * Parte dal bottone o da sola (`quote-sync.js`) e non tocca i NAV gia' presenti: quello scritto a
  * mano vince sempre su quello scaricato, perche' se l'utente si e' preso la
  * briga di scriverlo un motivo ci sara'.
  */
@@ -805,89 +805,114 @@ async function fetchNavs(req, res) {
   }
 
   try {
-    // Col simbolo gia' scritto sul fondo si va dritti; senza si prova la
-    // lista che esce dall'ISIN, dal piu' probabile in giu'.
-    const toTry = fund.symbol ? [fund.symbol] : (await symbolsFromIsin(fund.isin, fund.currency)).slice(0, 4);
-
-    // Da un mese prima del primo versamento: prima non servirebbe a niente.
-    const first = one(
-      `SELECT MIN(c.contribution_date) AS d FROM pac_contributions c
-       INNER JOIN pac_plans p ON p.id = c.plan_id
-       WHERE c.user_id = ? AND p.fund_id = ?`, userId, fundId,
-    )?.d ?? null;
-    const da = str(body.from) || (first ? new Date(new Date(`${first}T00:00:00Z`).getTime() - 31 * 86400000).toISOString().slice(0, 10) : null);
-
-    // La valuta sbagliata non e' un dettaglio: quei numeri farebbero sembrare
-    // il piano cresciuto o calato per il cambio. Meglio provare la borsa dopo.
-    let series = null;
-    let symbol = null;
-    const rejected = [];
-    for (const candidate of toTry) {
-      const s = await priceHistory(candidate, da);
-      if (s.currency && s.currency !== fund.currency.toUpperCase()) {
-        rejected.push(`${candidate} (${s.currency})`);
-        continue;
-      }
-      series = s;
-      symbol = candidate;
-      break;
-    }
-    if (series === null) {
-      throw new NavError(
-        `Trovato solo ${rejected.join(', ')}, ma il fondo e' in ${fund.currency}. `
-        + 'Scrivi a mano il simbolo di borsa sulla scheda del fondo: per l\'Italia finisce in .MI '
-        + '(per esempio SWDA.MI).',
-      );
-    }
-
-    // Il simbolo buono resta scritto sul fondo: la volta dopo si va dritti.
-    if (symbol !== fund.symbol) {
-      run('UPDATE pac_funds SET symbol = ? WHERE id = ? AND user_id = ?', symbol, fundId, userId);
-    }
-
-    let saved = 0;
-    let valued = 0;
-    transaction(() => {
-      for (const q of series.points) {
-        const r = run(
-          'INSERT OR IGNORE INTO pac_fund_navs (fund_id, nav_date, nav) VALUES (?, ?, ?)',
-          fundId, q.nav_date, q.nav,
-        );
-        saved += r.changes;
-      }
-
-      // I versamenti registrati quando il NAV non c'era erano rimasti senza
-      // quote, e senza quote non entrano nel valore del piano. Ora il NAV c'e'.
-      const orphans = all(
-        `SELECT c.id, c.contribution_date, c.amount FROM pac_contributions c
-         INNER JOIN pac_plans p ON p.id = c.plan_id
-         WHERE c.user_id = ? AND p.fund_id = ? AND (c.nav IS NULL OR c.units IS NULL)`,
-        userId, fundId,
-      );
-      for (const c of orphans) {
-        const nav = navOnOrBefore(fundId, c.contribution_date);
-        if (nav === null || nav <= 0) continue;
-        run(
-          'UPDATE pac_contributions SET nav = ?, units = ? WHERE id = ? AND user_id = ?',
-          dec6(nav), dec6(Number(c.amount) / nav), c.id, userId,
-        );
-        valued += 1;
-      }
-    });
-
-    ok(res, {
-      symbol,
-      currency: series.currency,
-      downloaded: series.points.length,
-      saved,
-      valued,
-      from_date: series.points[0]?.nav_date ?? null,
-      to_date: series.points[series.points.length - 1]?.nav_date ?? null,
-    });
+    ok(res, await downloadFundNavs(userId, fund, str(body.from) || null));
   } catch (err) {
     if (err instanceof NavError) throw HttpError.badRequest(err.message);
     throw err;
   }
+}
+
+/** I fondi attivi che si sanno cercare, scaricati uno per uno. */
+export async function downloadAllFundNavs(userId) {
+  const ids = all(
+    `SELECT id FROM pac_funds
+     WHERE user_id = ? AND archived = 0 AND (COALESCE(symbol, '') <> '' OR COALESCE(isin, '') <> '')`,
+    userId,
+  );
+  const results = [];
+  for (const { id } of ids) {
+    const fund = findFund(id, userId);
+    try {
+      results.push({ id, name: fund.name, ...(await downloadFundNavs(userId, fund)) });
+    } catch (err) {
+      results.push({ id, name: fund.name, error: err.message });
+    }
+  }
+  return results;
+}
+
+/** Scarica e salva i NAV di un fondo, e valorizza i versamenti senza quote. */
+export async function downloadFundNavs(userId, fund, from = null) {
+  const fundId = fund.id;
+  // Col simbolo gia' scritto sul fondo si va dritti; senza si prova la
+  // lista che esce dall'ISIN, dal piu' probabile in giu'.
+  const toTry = fund.symbol ? [fund.symbol] : (await symbolsFromIsin(fund.isin, fund.currency)).slice(0, 4);
+
+  // Da un mese prima del primo versamento: prima non servirebbe a niente.
+  const first = one(
+    `SELECT MIN(c.contribution_date) AS d FROM pac_contributions c
+     INNER JOIN pac_plans p ON p.id = c.plan_id
+     WHERE c.user_id = ? AND p.fund_id = ?`, userId, fundId,
+  )?.d ?? null;
+  const da = from || (first ? new Date(new Date(`${first}T00:00:00Z`).getTime() - 31 * 86400000).toISOString().slice(0, 10) : null);
+
+  // La valuta sbagliata non e' un dettaglio: quei numeri farebbero sembrare
+  // il piano cresciuto o calato per il cambio. Meglio provare la borsa dopo.
+  let series = null;
+  let symbol = null;
+  const rejected = [];
+  for (const candidate of toTry) {
+    const s = await priceHistory(candidate, da);
+    if (s.currency && s.currency !== fund.currency.toUpperCase()) {
+      rejected.push(`${candidate} (${s.currency})`);
+      continue;
+    }
+    series = s;
+    symbol = candidate;
+    break;
+  }
+  if (series === null) {
+    throw new NavError(
+      `Trovato solo ${rejected.join(', ')}, ma il fondo e' in ${fund.currency}. `
+      + 'Scrivi a mano il simbolo di borsa sulla scheda del fondo: per l\'Italia finisce in .MI '
+      + '(per esempio SWDA.MI).',
+    );
+  }
+
+  // Il simbolo buono resta scritto sul fondo: la volta dopo si va dritti.
+  if (symbol !== fund.symbol) {
+    run('UPDATE pac_funds SET symbol = ? WHERE id = ? AND user_id = ?', symbol, fundId, userId);
+  }
+
+  let saved = 0;
+  let valued = 0;
+  transaction(() => {
+    for (const q of series.points) {
+      const r = run(
+        'INSERT OR IGNORE INTO pac_fund_navs (fund_id, nav_date, nav) VALUES (?, ?, ?)',
+        fundId, q.nav_date, q.nav,
+      );
+      saved += r.changes;
+    }
+
+    // I versamenti registrati quando il NAV non c'era erano rimasti senza
+    // quote, e senza quote non entrano nel valore del piano. Ora il NAV c'e'.
+    const orphans = all(
+      `SELECT c.id, c.contribution_date, c.amount FROM pac_contributions c
+       INNER JOIN pac_plans p ON p.id = c.plan_id
+       WHERE c.user_id = ? AND p.fund_id = ? AND (c.nav IS NULL OR c.units IS NULL)`,
+      userId, fundId,
+    );
+    for (const c of orphans) {
+      const nav = navOnOrBefore(fundId, c.contribution_date);
+      if (nav === null || nav <= 0) continue;
+      run(
+        'UPDATE pac_contributions SET nav = ?, units = ? WHERE id = ? AND user_id = ?',
+        dec6(nav), dec6(Number(c.amount) / nav), c.id, userId,
+      );
+      valued += 1;
+    }
+  });
+
+  return {
+    symbol,
+    currency: series.currency,
+    downloaded: series.points.length,
+    saved,
+    valued,
+    from_date: series.points[0]?.nav_date ?? null,
+    to_date: series.points[series.points.length - 1]?.nav_date ?? null,
+  };
 }
 
 /**

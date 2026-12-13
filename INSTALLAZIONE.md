@@ -156,9 +156,10 @@ ogni movimento. I cambi si prendono da **Pianifica → Cambi**, bottone
 **Scarica**.
 
 **Serve Internet?**
-No. L'app funziona senza. Chiedono la rete solo due cose, e nessuna delle due
-parte da sola: leggere l'importo dalla foto di uno scontrino, e scaricare i
-cambi o le quotazioni.
+No. L'app funziona senza. Chiedono la rete solo tre cose: leggere l'importo
+dalla foto di uno scontrino, scaricare i cambi, e le quotazioni di fondi e
+titoli. Le quotazioni si aggiornano da sole ogni 6 ore mentre l'app è aperta;
+se la rete manca ci riprova la volta dopo.
 
 **Ho dimenticato la password.**
 Nella schermata di sblocco clicca **Ho dimenticato la password** e scrivi la
